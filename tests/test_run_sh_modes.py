@@ -76,14 +76,14 @@ def test_real_left_routes_to_single_real_entrypoint():
     completed = _run_script("real", "left")
 
     assert completed.returncode == 0, completed.stderr
-    assert _fake_python_args(completed) == ["python/real/main.py", "--arm", "left"]
+    assert _fake_python_args(completed) == ["python/main.py", "--arm", "left"]
 
 
 def test_real_alias_routes_to_single_real_entrypoint():
     completed = _run_script("real-right")
 
     assert completed.returncode == 0, completed.stderr
-    assert _fake_python_args(completed) == ["python/real/main.py", "--arm", "right"]
+    assert _fake_python_args(completed) == ["python/main.py", "--arm", "right"]
 
 
 def test_interactive_menu_can_select_real_both():
@@ -91,7 +91,7 @@ def test_interactive_menu_can_select_real_both():
 
     assert completed.returncode == 0, completed.stderr
     assert "Real UDP Pinocchio" in completed.stdout
-    assert _fake_python_args(completed) == ["python/real/main.py", "--arm", "both"]
+    assert _fake_python_args(completed) == ["python/main.py", "--arm", "both"]
 
 
 def test_run_sh_rejects_removed_sim_and_mc_modes():
@@ -122,7 +122,7 @@ def test_real_entrypoint_bootstraps_python_package_path(monkeypatch):
 
     spec = importlib.util.spec_from_file_location(
         "real_entrypoint_under_test",
-        PROJECT_ROOT / "python" / "real" / "main.py",
+        PROJECT_ROOT / "python" / "main.py",
     )
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

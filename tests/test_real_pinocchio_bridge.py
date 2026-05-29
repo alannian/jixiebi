@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 from config import Config
-from real.pinocchio_controller import PinocchioRealControllerBridge
+from pinocchio_controller import PinocchioRealControllerBridge
 
 
 class FakeArmBackend:
@@ -156,7 +156,7 @@ def test_feedforward_contract_gravity_equals_gc_when_velocity_is_zero():
 
 
 def test_real_runtime_constructs_pinocchio_bridge(monkeypatch):
-    from real import runtime
+    import runtime
 
     calls = []
 

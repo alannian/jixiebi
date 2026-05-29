@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 
 from config import Config
-from sim.scene import build_enhanced_model
+from scene import build_enhanced_model
 
 
 class MujocoSimEnv:

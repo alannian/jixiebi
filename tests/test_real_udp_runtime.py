@@ -11,8 +11,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 from config import Config
-from real import runtime
-from real.udp_protocol import FeedbackPacket
+import runtime
+from udp_protocol import FeedbackPacket
 
 
 class FakeTransport:

@@ -52,8 +52,7 @@ AM_D02_ENABLE_RERUN=0
 
 ## 仓库结构
 
-- `python/real/`：real 入口、Pinocchio 控制器、UDP 协议和 UDP transport。
-- `python/sim/env.py`、`python/sim/scene.py`：real 模式内部使用的 MuJoCo viewer/场景工具。
+- `python/*.py`：real 入口、Pinocchio 控制器、UDP 协议、UDP transport、MuJoCo viewer/场景工具。
 - `python/config.py`：14 轴关节、限位、TCP、控制增益和模型路径配置。
 - `AM-DPBSURDF0422/`：URDF、mesh 和 ROS 描述文件。
 - `tests/`：real-only 启动、Pinocchio 控制输出和 UDP 协议测试。

@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 from config import Config
-from real.udp_protocol import (
+from udp_protocol import (
     COMMAND_PACKET_SIZE,
     FEEDBACK_PACKET_SIZE,
     PROTOCOL_VERSION,
@@ -24,7 +24,7 @@ from real.udp_protocol import (
     unpack_command_packet,
     unpack_feedback_packet,
 )
-from real.udp_transport import RealUdpConfig, RealUdpTransport
+from udp_transport import RealUdpConfig, RealUdpTransport
 
 
 def _command() -> MitCommandPacket:

@@ -13,10 +13,10 @@ import numpy as np
 
 from config import Config, _env_bool, _env_float, _env_int
 from mujoco_viewer import VIEWER_AVAILABLE, launch_passive_viewer
-from real.pinocchio_controller import PinocchioRealControllerBridge
-from real.udp_protocol import FeedbackPacket, MitCommandPacket, ProtocolError
-from real.udp_transport import RealUdpConfig, RealUdpTransport
-from sim.env import MujocoSimEnv
+from pinocchio_controller import PinocchioRealControllerBridge
+from udp_protocol import FeedbackPacket, MitCommandPacket, ProtocolError
+from udp_transport import RealUdpConfig, RealUdpTransport
+from env import MujocoSimEnv
 import rerun_viz
 
 

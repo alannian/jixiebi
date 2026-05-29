@@ -5,7 +5,7 @@ from __future__ import annotations
 import socket
 from dataclasses import dataclass
 
-from real.udp_protocol import (
+from udp_protocol import (
     FEEDBACK_PACKET_SIZE,
     FeedbackPacket,
     MitCommandPacket,
