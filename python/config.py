@@ -164,7 +164,7 @@ class Config:
     FOLLOWER_FRICTION_FV_14 = np.tile(FOLLOWER_FRICTION_FV, NUM_ARMS)
     FOLLOWER_FRICTION_FO_14 = np.tile(FOLLOWER_FRICTION_FO, NUM_ARMS)
 
-    # === 控制器镜像参数 (kept in sync with stm32_code/config.h) ===
+    # === 控制器参数 ===
     KP_CART_X = 260.0
     KP_CART_Y = 260.0
     KP_CART_Z = 260.0

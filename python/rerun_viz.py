@@ -1,10 +1,10 @@
 """
 Rerun 可视化模块
 输出图表:
-- 末端位置误差: X/Y/Z 轴各一个图表 (MuJoCo vs RBDL-Lite)
-- 末端姿态误差: Roll/Pitch/Yaw 各一个图表 (MuJoCo vs RBDL-Lite)
-- 关节力矩误差: 每个关节一个图表 (Δτ = RBDL-Lite - MuJoCo)
-- 静态自稳: 各姿态的角速度和漂移
+- 末端位置误差: X/Y/Z 轴各一个图表
+- 末端姿态误差: Roll/Pitch/Yaw 各一个图表
+- 关节力矩与反馈误差: 每个关节一个图表
+- 控制链路: UDP 收发日志、周期和吞吐
 """
 import numpy as np
 
@@ -29,7 +29,7 @@ _AXIS_COLORS = {
 
 _MODE_COLORS = {
     'mujoco': [50, 150, 230],
-    'c_engine': [230, 100, 50],
+    'python_control': [230, 100, 50],
 }
 
 _JOINT_COLORS = [
@@ -240,8 +240,8 @@ def _setup_trajectory_styles():
         static=True,
     )
 
-    rr.log("performance/c_engine_time",
-           rr.SeriesLines(colors=[_MODE_COLORS['c_engine']],
+    rr.log("performance/python_control_time",
+           rr.SeriesLines(colors=[_MODE_COLORS['python_control']],
                           names=["Python Control Step Time (ms)"],
                           widths=[2]),
            static=True)
@@ -263,20 +263,6 @@ def _setup_trajectory_styles():
                           names=["Control Link Throughput (kbps)"],
                           widths=[2]),
            static=True)
-    
-    # STM32 计算耗时样式
-    rr.log("performance/stm32_calc_time",
-           rr.SeriesLines(colors=[[100, 200, 100]],
-                          names=["STM32 Algorithm Calc Time (ms)"],
-                          widths=[2]),
-           static=True)
-
-    rr.log("performance/stm32_calc_hz",
-           rr.SeriesLines(colors=[[80, 180, 220]],
-                          names=["STM32 Calc Rate (Hz)"],
-                          widths=[2]),
-           static=True)
-
 
 def _setup_arm_realtime_styles() -> None:
     """为左右臂合并曲线写入 Rerun SeriesLines 样式。"""
@@ -389,12 +375,10 @@ def setup_realtime_styles():
             rr.log(f"arms/{arm_label}/velocity_margin/{joint}/value", rr.Scalars(0.0))
             rr.log(f"arms/{arm_label}/limit_margin_low/{joint}/value", rr.Scalars(0.0))
             rr.log(f"arms/{arm_label}/limit_margin_high/{joint}/value", rr.Scalars(0.0))
-    rr.log("performance/c_engine_time", rr.Scalars(0.0))
+    rr.log("performance/python_control_time", rr.Scalars(0.0))
     rr.log("performance/link_latency", rr.Scalars(0.0))
     rr.log("performance/link_cycle_hz", rr.Scalars(0.0))
     rr.log("performance/link_transfer_kbps", rr.Scalars(0.0))
-    rr.log("performance/stm32_calc_time", rr.Scalars(0.0))
-    rr.log("performance/stm32_calc_hz", rr.Scalars(0.0))
 
     def link_latency_view():
         return rrb.TimeSeriesView(
@@ -412,17 +396,8 @@ def setup_realtime_styles():
     link_transfer_rate_view = rrb.TimeSeriesView(
         name="Control Link Throughput (kbps)", origin="/performance/link_transfer_kbps",
     )
-    
-    stm32_time_view = rrb.TimeSeriesView(
-        name="STM32 Calculation Time (ms)", origin="/performance/stm32_calc_time",
-    )
-
-    stm32_rate_view = rrb.TimeSeriesView(
-        name="STM32 Calculation Rate (Hz)", origin="/performance/stm32_calc_hz",
-    )
-
     python_time_view = rrb.TimeSeriesView(
-        name="Python Control Step Time (ms)", origin="/performance/c_engine_time",
+        name="Python Control Step Time (ms)", origin="/performance/python_control_time",
     )
 
     def control_link_view():
@@ -500,8 +475,6 @@ def setup_realtime_styles():
                 link_cycle_rate_view,
                 link_transfer_rate_view,
                 latency_view,
-                stm32_time_view,
-                stm32_rate_view,
                 name="Performance",
             ),
             control_link_view(),
@@ -528,11 +501,9 @@ def log_realtime_step(
     tx_str: str = None,
     tx_label: str = "Torques",
     step_count: int = 0,
-    uart_latency_ms: float = None,
-    uart_cycle_hz: float = None,
-    uart_transfer_kbps: float = None,
-    stm32_calc_time_ms: float = None,
-    stm32_calc_hz: float = None,
+    link_latency_ms: float = None,
+    link_cycle_hz: float = None,
+    link_transfer_kbps: float = None,
 ):
     """单步记录交互式仿真数据"""
     if not RERUN_AVAILABLE: return
@@ -616,19 +587,15 @@ def log_realtime_step(
         rr.log("control_link_log", rr.TextLog(f"[{step_count}] RX (Positions): {rx_str}\n[{step_count}] TX ({tx_label}): {tx_str}"))
 
     # Performance
-    rr.log("performance/c_engine_time", rr.Scalars(float(cycle_time)))
+    rr.log("performance/python_control_time", rr.Scalars(float(cycle_time)))
     if elapsed_s is not None:
         rr.log("performance/elapsed_s", rr.Scalars(float(elapsed_s)))
-    if uart_latency_ms is not None:
-        rr.log("performance/link_latency", rr.Scalars(float(uart_latency_ms)))
-    if uart_cycle_hz is not None:
-        rr.log("performance/link_cycle_hz", rr.Scalars(float(uart_cycle_hz)))
-    if uart_transfer_kbps is not None:
-        rr.log("performance/link_transfer_kbps", rr.Scalars(float(uart_transfer_kbps)))
-    if stm32_calc_time_ms is not None:
-        rr.log("performance/stm32_calc_time", rr.Scalars(float(stm32_calc_time_ms)))
-    if stm32_calc_hz is not None:
-        rr.log("performance/stm32_calc_hz", rr.Scalars(float(stm32_calc_hz)))
+    if link_latency_ms is not None:
+        rr.log("performance/link_latency", rr.Scalars(float(link_latency_ms)))
+    if link_cycle_hz is not None:
+        rr.log("performance/link_cycle_hz", rr.Scalars(float(link_cycle_hz)))
+    if link_transfer_kbps is not None:
+        rr.log("performance/link_transfer_kbps", rr.Scalars(float(link_transfer_kbps)))
 
     if right_j7_diag:
         for key in ("q", "qd", "tau_cmd_raw", "tau_cmd_sent", "tau_actual"):
