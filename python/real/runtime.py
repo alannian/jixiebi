@@ -395,6 +395,7 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
     initial_target_pos_base = init_env.get_all_ee_pos()
     initial_target_quat_base = init_env.get_all_ee_quat()
     viewer = None
+    viewer_enabled = VIEWER_AVAILABLE and Config.ENABLE_VIEWER
     owns_transport = transport is None
     if bridge is None:
         bridge = PinocchioRealControllerBridge(active_arm_mask=active_mask)
@@ -405,9 +406,6 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
         if Config.ENABLE_RERUN:
             rerun_viz.init_rerun("AM-DPBSURDF0422 Real UDP Pinocchio")
             rerun_viz.setup_realtime_styles()
-        if VIEWER_AVAILABLE and Config.ENABLE_VIEWER:
-            viewer = launch_passive_viewer(env.model, env.data)
-            viewer.sync()
         control_thread = threading.Thread(
             target=run_real_udp_control_loop,
             kwargs={
@@ -433,6 +431,9 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
                     initial_target_pos_base,
                     initial_target_quat_base,
                 )
+                if viewer is None and viewer_enabled and shared_state.snapshot().feedback_valid:
+                    viewer = launch_passive_viewer(env.model, env.data)
+                    viewer.sync()
                 if viewer is not None:
                     viewer.sync()
                 time.sleep(1.0 / REAL_VIEWER_FPS)
