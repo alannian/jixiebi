@@ -1,11 +1,10 @@
-"""Pinocchio real-mode controller bridge with the C bridge output contract."""
+"""Pinocchio real-mode IK and MIT command controller."""
 
 from __future__ import annotations
 
 import math
 import os
 import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +24,11 @@ PINOCCHIO_EE_FRAMES = ("ArmL07Output_Link", "ArmR07Output_Link")
 @dataclass(frozen=True)
 class PinocchioRealControllerOutput:
     status: int
-    tau: np.ndarray
+    position_rad: np.ndarray
+    velocity_rad_s: np.ndarray
+    kp: np.ndarray
+    kd: np.ndarray
+    feedforward_torque_nm: np.ndarray
     ee_pos: np.ndarray
     ee_quat: np.ndarray
     traj_t: float
@@ -125,16 +128,6 @@ def _normalize_angle(angle: np.ndarray) -> np.ndarray:
     return (np.asarray(angle, dtype=np.float64) + math.pi) % (2.0 * math.pi) - math.pi
 
 
-def _ramp_from_deadband(value: float, deadband: float, full_scale: float) -> float:
-    v = float(value)
-    if v <= deadband:
-        return 0.0
-    if v >= full_scale:
-        return 1.0
-    span = max(1e-12, full_scale - deadband)
-    return (v - deadband) / span
-
-
 class LinearPathReference:
     def __init__(self) -> None:
         self.valid = False
@@ -220,12 +213,17 @@ class LinearPathReference:
         return self.start_pos + s * self.direction, _quat_slerp_wxyz(self.start_quat, self.end_quat, ratio)
 
 
-class ZeroArmTauBackend:
-    def compute(self, q, qd, target_pos, target_quat, body_q=None) -> dict[str, np.ndarray | int]:
-        _ = q, qd, target_pos, target_quat, body_q
+class ZeroArmMitBackend:
+    def compute(self, q, qd, target_pos, target_quat, body_q=None, elapsed_s: float = 0.0) -> dict[str, np.ndarray | int]:
+        _ = qd, target_pos, target_quat, body_q, elapsed_s
+        q_arm = np.asarray(q, dtype=np.float64).reshape(ARM_JOINTS)
         return {
             "status": 0,
-            "tau": np.zeros(ARM_JOINTS, dtype=np.float64),
+            "q_des": q_arm.copy(),
+            "qd_des": np.zeros(ARM_JOINTS, dtype=np.float64),
+            "kp": np.zeros(ARM_JOINTS, dtype=np.float64),
+            "kd": np.zeros(ARM_JOINTS, dtype=np.float64),
+            "tau_ff": np.zeros(ARM_JOINTS, dtype=np.float64),
             "ee_pos": np.zeros(3, dtype=np.float64),
             "ee_quat": np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
         }
@@ -241,8 +239,8 @@ class ZeroArmTauBackend:
         pass
 
 
-class PinocchioArmTauBackend:
-    """Single-arm pure-tau Cartesian PD backend built on the full dual-arm URDF."""
+class PinocchioArmMitBackend:
+    """Single-arm Pinocchio IK backend that emits MIT position/velocity/feedforward."""
 
     def __init__(self, arm: int) -> None:
         self.arm = int(arm)
@@ -257,10 +255,6 @@ class PinocchioArmTauBackend:
         self._tcp_offset = np.asarray(Config.TCP_OFFSETS[arm], dtype=np.float64)
         self._tcp_frame_quat = np.asarray(Config.TCP_FRAME_QUATS[arm], dtype=np.float64)
         self._target_frame_origin = np.asarray(Config.TARGET_FRAME_ORIGIN_BASE_ZERO, dtype=np.float64)
-        self._torque_limits = np.asarray(
-            Config.TORQUE_LIMITS[arm * ARM_JOINTS : (arm + 1) * ARM_JOINTS],
-            dtype=np.float64,
-        )
         self._joint_limits = np.asarray(
             Config.JOINT_LIMITS_RAD[arm * ARM_JOINTS : (arm + 1) * ARM_JOINTS],
             dtype=np.float64,
@@ -399,71 +393,97 @@ class PinocchioArmTauBackend:
             return -1
         return 0
 
-    def compute(self, q, qd, target_pos, target_quat, body_q=None) -> dict[str, np.ndarray | int]:
+    def compute_gravity_torque(self, q: np.ndarray, body_q: np.ndarray | None = None) -> np.ndarray:
+        q_arm = np.asarray(q, dtype=np.float64).reshape(ARM_JOINTS)
+        q_full, v_full = self._make_full_state(q_arm, np.zeros(ARM_JOINTS), body_q)
+        tau_full = self._pin.nonLinearEffects(self._model, self._data, q_full, v_full)
+        return np.array(
+            [tau_full[self._model.joints[joint_id].idx_v] for joint_id in self._joint_ids],
+            dtype=np.float64,
+        )
+
+    def compute_feedforward_torque(
+        self,
+        q: np.ndarray,
+        qd: np.ndarray,
+        body_q: np.ndarray | None = None,
+    ) -> np.ndarray:
         q_arm = np.asarray(q, dtype=np.float64).reshape(ARM_JOINTS)
         qd_arm = np.asarray(qd, dtype=np.float64).reshape(ARM_JOINTS)
-        start = time.perf_counter()
+        q_full, v_full = self._make_full_state(q_arm, qd_arm, body_q)
+        tau_full = self._pin.nonLinearEffects(self._model, self._data, q_full, v_full)
+        tau = np.array(
+            [tau_full[self._model.joints[joint_id].idx_v] for joint_id in self._joint_ids],
+            dtype=np.float64,
+        )
+        return np.clip(tau, -self._torque_limits(), self._torque_limits())
+
+    def _torque_limits(self) -> np.ndarray:
+        return np.asarray(
+            Config.TORQUE_LIMITS[self.arm * ARM_JOINTS : (self.arm + 1) * ARM_JOINTS],
+            dtype=np.float64,
+        )
+
+    def _safe_joint_bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        span = self._joint_limits[:, 1] - self._joint_limits[:, 0]
+        inset = float(Config.CONTROL_JOINT_LIMIT_INSET_RATIO) * span
+        return self._joint_limits[:, 0] + inset, self._joint_limits[:, 1] - inset
+
+    def compute(self, q, qd, target_pos, target_quat, body_q=None, elapsed_s: float = 0.0) -> dict[str, np.ndarray | int]:
+        q_arm = np.asarray(q, dtype=np.float64).reshape(ARM_JOINTS)
+        qd_arm = np.asarray(qd, dtype=np.float64).reshape(ARM_JOINTS)
         status = self._safety_status(q_arm, qd_arm)
         ee_pos, ee_quat = self.compute_fk(q_arm, body_q)
         if status < 0:
-            return {"status": status, "tau": np.zeros(ARM_JOINTS), "ee_pos": ee_pos, "ee_quat": ee_quat}
+            return {
+                "status": status,
+                "q_des": q_arm.copy(),
+                "qd_des": np.zeros(ARM_JOINTS),
+                "kp": np.zeros(ARM_JOINTS),
+                "kd": np.zeros(ARM_JOINTS),
+                "tau_ff": np.zeros(ARM_JOINTS),
+                "ee_pos": ee_pos,
+                "ee_quat": ee_quat,
+            }
 
-        q_full, v_full, jac = self._compute_jacobian(q_arm, body_q)
-        tau_bias_full = self._pin.nonLinearEffects(self._model, self._data, q_full, v_full)
-        tau_bias = np.array(
-            [tau_bias_full[self._model.joints[joint_id].idx_v] for joint_id in self._joint_ids],
-            dtype=np.float64,
-        )
+        _, _, jac = self._compute_jacobian(q_arm, body_q)
 
         target_pos = np.asarray(target_pos, dtype=np.float64).reshape(3)
         target_quat = _normalize_quat_wxyz(np.asarray(target_quat, dtype=np.float64).reshape(4))
         pos_err = target_pos - ee_pos
         ori_err = _quat_error_axis_angle(target_quat, ee_quat)
-        ee_vel = jac @ qd_arm
-        wrench = np.zeros(6, dtype=np.float64)
-        wrench[:3] = np.array([Config.KP_CART_X, Config.KP_CART_Y, Config.KP_CART_Z]) * pos_err
-        wrench[:3] -= np.array([Config.KD_CART_X, Config.KD_CART_Y, Config.KD_CART_Z]) * ee_vel[:3]
-        wrench[3:] = np.array([Config.KP_CART_ROLL, Config.KP_CART_PITCH, Config.KP_CART_YAW]) * ori_err
-        wrench[3:] -= np.array([Config.KD_CART_ROLL, Config.KD_CART_PITCH, Config.KD_CART_YAW]) * ee_vel[3:]
-        tau_task = jac.T @ wrench
         jj_t = jac @ jac.T
         inv = np.linalg.pinv(jj_t + (0.05 * 0.05) * np.eye(6, dtype=np.float64))
         j_pinv = jac.T @ inv
         dq_ik = j_pinv @ np.concatenate([pos_err, ori_err])
-        q_ref = (1.0 - float(Config.POSTURE_ALPHA)) * (q_arm + dq_ik)
-        q_ref += float(Config.POSTURE_ALPHA) * np.asarray(Config.Q_PREFERRED, dtype=np.float64)
-        tau_null = np.asarray(Config.KP_JOINT, dtype=np.float64) * _normalize_angle(q_ref - q_arm)
-        tau_null -= np.asarray(Config.KD_JOINT, dtype=np.float64) * qd_arm
-        null_projector = np.eye(ARM_JOINTS, dtype=np.float64) - j_pinv @ jac
-        tau_null_projected = null_projector.T @ tau_null
-        null_scale = _ramp_from_deadband(
-            float(np.linalg.norm(pos_err)),
-            float(Config.NULLSPACE_POS_DEADBAND),
-            float(Config.NULLSPACE_POS_FULL_SCALE),
-        )
-        ori_null_scale = _ramp_from_deadband(
-            float(np.linalg.norm(ori_err)),
-            float(Config.NULLSPACE_ORI_DEADBAND),
-            float(Config.NULLSPACE_ORI_FULL_SCALE),
-        )
-        null_scale = max(null_scale, ori_null_scale)
-        tau_null_projected = np.clip(
-            null_scale * tau_null_projected,
-            -float(Config.NULLSPACE_TORQUE_LIMIT),
-            float(Config.NULLSPACE_TORQUE_LIMIT),
-        )
-        tau = (
-            float(Config.W_CARTESIAN) * tau_task
-            + float(Config.W_JOINT) * tau_null_projected
-            + tau_bias
-        )
-        tau = np.clip(tau, -self._torque_limits, self._torque_limits)
-        if not np.isfinite(tau).all():
+        q_raw = q_arm + dq_ik
+        preferred = np.asarray(Config.Q_PREFERRED, dtype=np.float64)
+        q_des = (1.0 - float(Config.POSTURE_ALPHA)) * q_raw + float(Config.POSTURE_ALPHA) * preferred
+        safe_min, safe_max = self._safe_joint_bounds()
+        q_des = np.clip(q_des, safe_min, safe_max)
+        step_s = max(0.0, float(elapsed_s)) if math.isfinite(float(elapsed_s)) else 0.0
+        if step_s > 1e-6:
+            qd_des = _normalize_angle(q_des - q_arm) / step_s
+            qd_des = np.clip(qd_des, -float(Config.JOINT_VEL_LIMIT), float(Config.JOINT_VEL_LIMIT))
+        else:
+            qd_des = np.zeros(ARM_JOINTS, dtype=np.float64)
+        tau_ff = self.compute_feedforward_torque(q_arm, qd_arm, body_q)
+        if not (np.isfinite(q_des).all() and np.isfinite(qd_des).all() and np.isfinite(tau_ff).all()):
             status = -1
-            tau = np.zeros(ARM_JOINTS, dtype=np.float64)
+            q_des = q_arm.copy()
+            qd_des = np.zeros(ARM_JOINTS, dtype=np.float64)
+            tau_ff = np.zeros(ARM_JOINTS, dtype=np.float64)
         self._step_count += 1
-        _ = time.perf_counter() - start
-        return {"status": status, "tau": tau, "ee_pos": ee_pos, "ee_quat": ee_quat}
+        return {
+            "status": status,
+            "q_des": q_des,
+            "qd_des": qd_des,
+            "kp": np.asarray(Config.KP_JOINT, dtype=np.float64).copy(),
+            "kd": np.asarray(Config.KD_JOINT, dtype=np.float64).copy(),
+            "tau_ff": tau_ff,
+            "ee_pos": ee_pos,
+            "ee_quat": ee_quat,
+        }
 
     def close(self) -> None:
         urdf_path = getattr(self, "_urdf_path", None)
@@ -475,7 +495,7 @@ class PinocchioArmTauBackend:
 
 
 class PinocchioRealControllerBridge:
-    """Drop-in bridge for real.runtime using Pinocchio and pure tau output."""
+    """Real runtime bridge using Pinocchio IK and MIT command output."""
 
     def __init__(
         self,
@@ -489,8 +509,8 @@ class PinocchioRealControllerBridge:
             if supplied is not None:
                 return supplied
             if (normalized_mask & (1 << arm)) == 0:
-                return ZeroArmTauBackend()
-            return PinocchioArmTauBackend(arm)
+                return ZeroArmMitBackend()
+            return PinocchioArmMitBackend(arm)
 
         self._backends = {
             Config.LEFT_ARM: make_backend(Config.LEFT_ARM, left_backend),
@@ -516,7 +536,11 @@ class PinocchioRealControllerBridge:
         body_arr = np.asarray(body_q, dtype=np.float64).reshape(Config.NUM_BODY_JOINTS)
         target_pos_arr = np.asarray(target_pos, dtype=np.float64).reshape(NUM_ARMS, 3)
         target_quat_arr = np.asarray(target_quat, dtype=np.float64).reshape(NUM_ARMS, 4)
-        tau = np.zeros(NUM_JOINTS, dtype=np.float64)
+        q_des = q_arr.copy()
+        qd_des = np.zeros(NUM_JOINTS, dtype=np.float64)
+        kp = np.zeros(NUM_JOINTS, dtype=np.float64)
+        kd = np.zeros(NUM_JOINTS, dtype=np.float64)
+        tau_ff = np.zeros(NUM_JOINTS, dtype=np.float64)
         ee_pos = np.zeros((NUM_ARMS, 3), dtype=np.float64)
         ee_quat = np.tile([1.0, 0.0, 0.0, 0.0], (NUM_ARMS, 1))
         status = 0
@@ -529,7 +553,11 @@ class PinocchioRealControllerBridge:
             qd_arm = qd_arr[offset : offset + ARM_JOINTS]
             if not (np.isfinite(q_arm).all() and np.isfinite(qd_arm).all()):
                 status = -1
-                tau[:] = 0.0
+                q_des[:] = q_arr
+                qd_des[:] = 0.0
+                kp[:] = 0.0
+                kd[:] = 0.0
+                tau_ff[:] = 0.0
                 break
             fk_pos, fk_quat = self._backends[arm].compute_fk(q_arm, body_arr)
             if self._paths[arm].target_changed(target_pos_arr[arm], target_quat_arr[arm]):
@@ -547,20 +575,33 @@ class PinocchioRealControllerBridge:
                 ref_pos,
                 ref_quat,
                 body_arr,
+                step_s,
             )
             ee_pos[arm] = np.asarray(result["ee_pos"], dtype=np.float64).reshape(3)
             ee_quat[arm] = _normalize_quat_wxyz(np.asarray(result["ee_quat"], dtype=np.float64).reshape(4))
             if int(result["status"]) < 0:
                 status = int(result["status"])
-                tau[:] = 0.0
+                q_des[:] = q_arr
+                qd_des[:] = 0.0
+                kp[:] = 0.0
+                kd[:] = 0.0
+                tau_ff[:] = 0.0
                 break
-            tau[offset : offset + ARM_JOINTS] = np.asarray(result["tau"], dtype=np.float64).reshape(ARM_JOINTS)
+            q_des[offset : offset + ARM_JOINTS] = np.asarray(result["q_des"], dtype=np.float64).reshape(ARM_JOINTS)
+            qd_des[offset : offset + ARM_JOINTS] = np.asarray(result["qd_des"], dtype=np.float64).reshape(ARM_JOINTS)
+            kp[offset : offset + ARM_JOINTS] = np.asarray(result["kp"], dtype=np.float64).reshape(ARM_JOINTS)
+            kd[offset : offset + ARM_JOINTS] = np.asarray(result["kd"], dtype=np.float64).reshape(ARM_JOINTS)
+            tau_ff[offset : offset + ARM_JOINTS] = np.asarray(result["tau_ff"], dtype=np.float64).reshape(ARM_JOINTS)
 
         self._step_count += 1
         self._traj_t += step_s
         return PinocchioRealControllerOutput(
             status=int(status),
-            tau=tau,
+            position_rad=q_des,
+            velocity_rad_s=qd_des,
+            kp=kp,
+            kd=kd,
+            feedforward_torque_nm=tau_ff,
             ee_pos=ee_pos,
             ee_quat=ee_quat,
             traj_t=float(self._traj_t),
@@ -586,7 +627,11 @@ class PinocchioRealControllerBridge:
             ee_quat[arm] = _normalize_quat_wxyz(np.asarray(quat, dtype=np.float64).reshape(4))
         return PinocchioRealControllerOutput(
             status=0,
-            tau=np.zeros(NUM_JOINTS, dtype=np.float64),
+            position_rad=q_arr.copy(),
+            velocity_rad_s=np.zeros(NUM_JOINTS, dtype=np.float64),
+            kp=np.zeros(NUM_JOINTS, dtype=np.float64),
+            kd=np.zeros(NUM_JOINTS, dtype=np.float64),
+            feedforward_torque_nm=np.zeros(NUM_JOINTS, dtype=np.float64),
             ee_pos=ee_pos,
             ee_quat=ee_quat,
             traj_t=float(self._traj_t),
@@ -598,3 +643,7 @@ class PinocchioRealControllerBridge:
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
+
+
+PinocchioArmTauBackend = PinocchioArmMitBackend
+ZeroArmTauBackend = ZeroArmMitBackend

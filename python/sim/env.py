@@ -9,7 +9,6 @@ import numpy as np
 
 from config import Config
 from sim.scene import build_enhanced_model
-from sim.state_packets import CONTROL_INPUT_PACKET_SIZE, fill_control_input_packet
 
 
 class MujocoSimEnv:
@@ -404,25 +403,6 @@ class MujocoSimEnv:
             quat_desired_base,
         )
 
-    def write_state_packet(self, state_packet: np.ndarray) -> None:
-        """直接将当前反馈和 Body0422 目标坐标写入预分配 C 控制输入包。"""
-        if state_packet.shape[0] != CONTROL_INPUT_PACKET_SIZE:
-            raise ValueError(
-                f"control input packet must contain {CONTROL_INPUT_PACKET_SIZE} doubles"
-            )
-        target_pos, target_quat = self.get_all_target_poses()
-
-        fill_control_input_packet(
-            state_packet,
-            self.data.qpos[self.joint_qpos_ids],
-            self.data.qvel[self.dof_ids],
-            self.get_body_qpos(),
-            target_pos[Config.LEFT_ARM],
-            target_quat[Config.LEFT_ARM],
-            target_pos[Config.RIGHT_ARM],
-            target_quat[Config.RIGHT_ARM],
-        )
-
     def get_jacobian(self, arm: int = Config.LEFT_ARM) -> tuple[np.ndarray, np.ndarray]:
         """
         计算 TCP 处的几何雅可比矩阵
@@ -572,11 +552,11 @@ class MujocoSimEnv:
         if qvel.shape != (Config.NUM_JOINTS,):
             raise ValueError(f"qvel must have shape ({Config.NUM_JOINTS},)")
 
+        smooth_sign = np.tanh(0.1 * Config.FOLLOWER_FRICTION_K_14 * qvel)
         return (
-            Config.FOLLOWER_FRICTION_FO_14
-            + Config.FOLLOWER_FRICTION_FV_14 * qvel
-            + Config.FOLLOWER_FRICTION_FC_14
-            * np.tanh(0.1 * Config.FOLLOWER_FRICTION_K_14 * qvel)
+            Config.FOLLOWER_FRICTION_FV_14 * qvel
+            + (Config.FOLLOWER_FRICTION_FO_14 + Config.FOLLOWER_FRICTION_FC_14)
+            * smooth_sign
         )
 
     def get_applied_friction_torque(self) -> np.ndarray:

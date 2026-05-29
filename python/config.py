@@ -153,7 +153,7 @@ class Config:
     JOINT_ARMATURE = np.tile(ARM_JOINT_ARMATURE, NUM_ARMS)
 
     # OpenArm Follower 七轴 tanh 摩擦模型，作为独立仿真物理摩擦注入，不写入 URDF。
-    # tau_f = Fo + Fv * dq + Fc * tanh(0.1 * k * dq)
+    # tau_f = Fv * dq + (Fo + Fc) * tanh(0.1 * k * dq)，保证 dq=0 时不产生自发力矩。
     ENABLE_FOLLOWER_FRICTION = _env_bool("AM_D02_ENABLE_FOLLOWER_FRICTION", True)
     FOLLOWER_FRICTION_FC = np.array([0.306, 0.306, 0.400, 0.166, 0.050, 0.093, 0.172], dtype=np.float64)
     FOLLOWER_FRICTION_K = np.array([28.417, 28.417, 29.065, 130.038, 151.771, 242.287, 7.888], dtype=np.float64)

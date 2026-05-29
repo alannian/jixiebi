@@ -1,1 +1,1 @@
-"""Real hardware SocketCAN mode package."""
+"""Real hardware UDP Pinocchio MIT mode package."""

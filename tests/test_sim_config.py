@@ -229,7 +229,7 @@ def test_config_controls_both_arms():
 
 
 def test_fix_uncontrolled_joints_marks_only_non_controlled_joints_fixed():
-    from sim_scene import _fix_uncontrolled_joints
+    from sim.scene import _fix_uncontrolled_joints
 
     root = ET.fromstring(
         """
@@ -291,7 +291,7 @@ def test_initial_target_qpos_keeps_elbow_raised_and_home_qpos_starts_safe():
 def test_sim_home_starts_safe_while_target_still_uses_init_qpos_fk():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -347,7 +347,7 @@ def test_tcp_frame_quats_align_left_tcp_axes_with_right_arm():
 def test_mujoco_initial_tcp_frames_are_aligned_between_arms():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -376,7 +376,7 @@ def test_target_frame_marker_uses_body_origin_and_zero_pose_axes():
 
     import mujoco
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -409,7 +409,7 @@ def test_target_frame_marker_uses_body_origin_and_zero_pose_axes():
 def test_target_pose_is_stored_in_body0422_coordinates_and_displayed_in_world():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -433,7 +433,7 @@ def test_target_frame_rotates_with_body0422_relative_to_zero_pose():
 
     import mujoco
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -472,7 +472,7 @@ def test_target_frame_rotates_with_body0422_relative_to_zero_pose():
 def test_dragged_target_mocap_updates_body0422_target_coordinates():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -510,7 +510,7 @@ def test_target_pose_follows_body0422_translation_when_unfixed():
         os.environ["AM_D02_FIX_UNCONTROLLED_JOINTS"] = "0"
         sys.path.insert(0, "python")
         from config import Config
-        from sim_env import MujocoSimEnv
+        from sim.env import MujocoSimEnv
 
         env = MujocoSimEnv()
         env.reset(Config.INIT_QPOS)
@@ -597,7 +597,7 @@ def test_dual_urdf_right_arm_joint_axes_follow_real_machine_rotation_direction()
 def test_mujoco_env_uses_real_machine_joint_limits_for_clipping():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
 
@@ -682,7 +682,7 @@ def test_mujoco_env_has_zero_damping_and_armature_but_keeps_follower_friction():
         import sys
         sys.path.insert(0, "python")
         from config import Config
-        from sim_env import MujocoSimEnv
+        from sim.env import MujocoSimEnv
 
         env = MujocoSimEnv()
         print(float(np.linalg.norm(env.model.dof_damping[env.dof_ids])))
@@ -707,20 +707,20 @@ def test_mujoco_env_has_zero_damping_and_armature_but_keeps_follower_friction():
 def test_mujoco_env_computes_openarm_follower_friction_torque():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     qvel = np.linspace(-1.2, 1.4, Config.NUM_JOINTS)
     expected = (
-        Config.FOLLOWER_FRICTION_FO_14
         + Config.FOLLOWER_FRICTION_FV_14 * qvel
-        + Config.FOLLOWER_FRICTION_FC_14 * np.tanh(0.1 * Config.FOLLOWER_FRICTION_K_14 * qvel)
+        + (Config.FOLLOWER_FRICTION_FO_14 + Config.FOLLOWER_FRICTION_FC_14)
+        * np.tanh(0.1 * Config.FOLLOWER_FRICTION_K_14 * qvel)
     )
 
     np.testing.assert_allclose(env.get_follower_friction_torque(qvel), expected)
     np.testing.assert_allclose(
         env.get_follower_friction_torque(np.zeros(Config.NUM_JOINTS)),
-        Config.FOLLOWER_FRICTION_FO_14,
+        np.zeros(Config.NUM_JOINTS),
     )
 
 
@@ -733,7 +733,7 @@ def test_mujoco_env_friction_returns_zero_when_disabled():
         import sys
         sys.path.insert(0, "python")
         from config import Config
-        from sim_env import MujocoSimEnv
+        from sim.env import MujocoSimEnv
 
         env = MujocoSimEnv()
         print(Config.ENABLE_FOLLOWER_FRICTION)
@@ -756,10 +756,11 @@ def test_mujoco_env_friction_returns_zero_when_disabled():
 def test_mujoco_env_friction_changes_arm_acceleration_without_compensation():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
+    env.set_qvel(np.linspace(-0.5, 0.5, Config.NUM_JOINTS))
     env.forward()
 
     env.apply_torque(env.get_qfrc_bias())
@@ -774,7 +775,7 @@ def test_mujoco_env_keeps_body_joints_for_gui_by_default():
 
     import mujoco
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
 
@@ -805,7 +806,7 @@ def test_mujoco_env_keeps_body_joints_for_gui_by_default():
 def test_commanded_body_sim_applies_viewer_external_force_to_arm_dofs():
     pytest.importorskip("mujoco")
 
-    from sim_env import MujocoSimEnv
+    from sim.env import MujocoSimEnv
 
     env = MujocoSimEnv()
     env.reset(Config.INIT_QPOS)
@@ -839,7 +840,7 @@ def test_mujoco_env_fixes_uncontrolled_joints_when_body_gui_disabled():
         import sys
         sys.path.insert(0, "python")
         from config import Config
-        from sim_env import MujocoSimEnv
+        from sim.env import MujocoSimEnv
 
         env = MujocoSimEnv()
         print(Config.ENABLE_BODY_GUI)
@@ -871,7 +872,7 @@ def test_mujoco_env_keeps_body_gui_joints_commanded_when_fixing_disabled():
         import sys
         sys.path.insert(0, "python")
         from config import Config
-        from sim_env import MujocoSimEnv
+        from sim.env import MujocoSimEnv
 
         env = MujocoSimEnv()
         print(Config.FIX_UNCONTROLLED_JOINTS)
