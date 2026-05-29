@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real hardware UDP Pinocchio MIT entrypoint."""
+"""Real hardware TCP Pinocchio MIT entrypoint."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ if PYTHON_ROOT not in sys.path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AM-DPBSURDF0422 real UDP Pinocchio MIT control")
+    parser = argparse.ArgumentParser(description="AM-DPBSURDF0422 real TCP Pinocchio MIT control")
     parser.add_argument("--arm", choices=("left", "right", "both"), required=True)
     args = parser.parse_args()
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# AM-DPBSURDF0422 real-only UDP Pinocchio launcher.
+# AM-DPBSURDF0422 real-only TCP Pinocchio launcher.
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -40,7 +40,7 @@ select_python() {
 
 show_real_menu() {
     echo "=========================================================="
-    echo "        AM-DPBSURDF0422 Real UDP Pinocchio 模式"
+    echo "        AM-DPBSURDF0422 Real TCP Pinocchio 模式"
     echo "=========================================================="
     echo "请选择真机控制对象："
     echo "  1) left  - 左臂 7 轴"
@@ -137,20 +137,22 @@ select_python
 : "${AM_D02_ENABLE_RERUN:=0}"
 : "${AM_D02_LOWER_HOST:=192.168.1.10}"
 : "${AM_D02_LOWER_PORT:=5005}"
-: "${AM_D02_LOCAL_PORT:=5006}"
+: "${AM_D02_TCP_TIMEOUT_S:=0.10}"
+: "${AM_D02_TCP_CONNECT_TIMEOUT_S:=1.00}"
 : "${AM_D02_REAL_CONTROL_HZ:=500}"
 export AM_D02_ENABLE_VIEWER
 export AM_D02_ENABLE_RERUN
 export AM_D02_LOWER_HOST
 export AM_D02_LOWER_PORT
-export AM_D02_LOCAL_PORT
+export AM_D02_TCP_TIMEOUT_S
+export AM_D02_TCP_CONNECT_TIMEOUT_S
 export AM_D02_REAL_CONTROL_HZ
 
 echo "=========================================================="
-echo "    AM-DPBSURDF0422 Real UDP Pinocchio MIT 控制系统       "
+echo "    AM-DPBSURDF0422 Real TCP Pinocchio MIT 控制系统       "
 echo "=========================================================="
 PRINT_BLUE "[System] Python 解释器: $PYTHON_BIN"
-PRINT_BLUE "[Config] lower=${AM_D02_LOWER_HOST}:${AM_D02_LOWER_PORT} local_port=${AM_D02_LOCAL_PORT} hz=${AM_D02_REAL_CONTROL_HZ}"
+PRINT_BLUE "[Config] lower=${AM_D02_LOWER_HOST}:${AM_D02_LOWER_PORT} tcp_timeout=${AM_D02_TCP_TIMEOUT_S}s connect_timeout=${AM_D02_TCP_CONNECT_TIMEOUT_S}s hz=${AM_D02_REAL_CONTROL_HZ}"
 PRINT_GREEN "[Start] 启动 Real ${REAL_ARM} 控制回路..."
 echo "----------------------------------------------------------"
 "$PYTHON_BIN" python/main.py --arm "$REAL_ARM" "${APP_ARGS[@]}"

@@ -1,4 +1,4 @@
-"""Real hardware UDP runtime for Pinocchio MIT joint commands."""
+"""Real hardware TCP runtime for Pinocchio MIT joint commands."""
 
 from __future__ import annotations
 
@@ -14,17 +14,16 @@ import numpy as np
 from config import Config, _env_bool, _env_float, _env_int
 from mujoco_viewer import VIEWER_AVAILABLE, launch_passive_viewer
 from pinocchio_controller import PinocchioRealControllerBridge
-from udp_protocol import FeedbackPacket, MitCommandPacket, ProtocolError
-from udp_transport import RealUdpConfig, RealUdpTransport
+from tcp_protocol import FeedbackPacket, MitCommandPacket, ProtocolError
+from tcp_transport import RealTcpConfig, RealTcpTransport
 from env import MujocoSimEnv
 import rerun_viz
 
 
 LOWER_HOST = os.getenv("AM_D02_LOWER_HOST", "192.168.1.10")
 LOWER_PORT = _env_int("AM_D02_LOWER_PORT", 5005)
-LOCAL_HOST = os.getenv("AM_D02_LOCAL_HOST", "0.0.0.0")
-LOCAL_PORT = _env_int("AM_D02_LOCAL_PORT", 5006)
-UDP_TIMEOUT_S = max(0.001, _env_float("AM_D02_UDP_TIMEOUT_S", 0.10))
+TCP_TIMEOUT_S = max(0.001, _env_float("AM_D02_TCP_TIMEOUT_S", 0.10))
+TCP_CONNECT_TIMEOUT_S = max(0.001, _env_float("AM_D02_TCP_CONNECT_TIMEOUT_S", 1.00))
 REAL_CONTROL_HZ = max(1.0, _env_float("AM_D02_REAL_CONTROL_HZ", 500.0))
 REAL_FEEDBACK_TIMEOUT_S = max(0.001, _env_float("AM_D02_REAL_FEEDBACK_TIMEOUT_S", 0.20))
 REAL_VIEWER_FPS = max(1.0, _env_float("AM_D02_REAL_VIEWER_FPS", 30.0))
@@ -126,7 +125,7 @@ def verify_pinocchio_runtime_available() -> None:
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise PinocchioUnavailableError("[Pinocchio Error] importing pinocchio timed out before UDP startup.") from exc
+        raise PinocchioUnavailableError("[Pinocchio Error] importing pinocchio timed out before TCP startup.") from exc
 
     if completed.returncode == 0:
         version = completed.stdout.strip() or "unknown"
@@ -234,11 +233,20 @@ def _zero_command(sequence: int, active_arm_mask: int, q: np.ndarray | None = No
     )
 
 
-def run_real_udp_control_loop(
+def _send_command_or_stop(transport, command: MitCommandPacket, label: str) -> bool:
+    try:
+        transport.send_command(command)
+        return True
+    except OSError as exc:
+        print(f"[TCP Error] failed to send {label}: {exc}")
+        return False
+
+
+def run_real_tcp_control_loop(
     *,
     mode: str,
     bridge,
-    transport: RealUdpTransport,
+    transport: RealTcpTransport,
     shared_state: RealSharedState,
     stop_requested=lambda: shutdown_event,
     feedback_only: bool = False,
@@ -265,20 +273,20 @@ def run_real_udp_control_loop(
             try:
                 feedback = transport.receive_feedback()
             except ProtocolError as exc:
-                print(f"[UDP Error] invalid feedback packet: {exc}")
+                print(f"[TCP Error] invalid feedback packet: {exc}")
                 break
             if feedback is None:
                 if time.perf_counter() - last_feedback_time > REAL_FEEDBACK_TIMEOUT_S:
                     print(
-                        f"[UDP Error] feedback timeout after {REAL_FEEDBACK_TIMEOUT_S:.3f}s "
+                        f"[TCP Error] feedback timeout after {REAL_FEEDBACK_TIMEOUT_S:.3f}s "
                         f"from {LOWER_HOST}:{LOWER_PORT}; sending zero MIT command and exiting."
                     )
-                    transport.send_command(_zero_command(sequence, active_mask))
+                    _send_command_or_stop(transport, _zero_command(sequence, active_mask), "zero MIT command")
                     break
                 continue
             if feedback.status_code < 0:
-                print(f"[UDP Safety] lower controller status={feedback.status_code}; sending zero MIT command and exiting.")
-                transport.send_command(_zero_command(sequence, active_mask, feedback.position_rad))
+                print(f"[TCP Safety] lower controller status={feedback.status_code}; sending zero MIT command and exiting.")
+                _send_command_or_stop(transport, _zero_command(sequence, active_mask, feedback.position_rad), "zero MIT command")
                 break
 
             last_feedback_time = time.perf_counter()
@@ -307,8 +315,8 @@ def run_real_udp_control_loop(
                     snapshot.target_quat,
                 )
                 if result.status < 0:
-                    print(f"[UDP Safety] controller status={result.status}; sending zero MIT command and exiting.")
-                    transport.send_command(_zero_command(sequence, active_mask, snapshot.q))
+                    print(f"[TCP Safety] controller status={result.status}; sending zero MIT command and exiting.")
+                    _send_command_or_stop(transport, _zero_command(sequence, active_mask, snapshot.q), "zero MIT command")
                     break
                 command = MitCommandPacket(
                     sequence=sequence,
@@ -342,10 +350,11 @@ def run_real_udp_control_loop(
                         tau_actual=snapshot.tau_actual,
                         rx_str=_format_joint_values(snapshot.q, active_mask),
                         tx_str=_format_joint_values(result.feedforward_torque_nm, active_mask),
-                        tx_label="MIT q/qd/kp/kd/tau_ff via UDP",
+                        tx_label="MIT q/qd/kp/kd/tau_ff via TCP",
                         step_count=sequence,
                     )
-            transport.send_command(command)
+            if not _send_command_or_stop(transport, command, "MIT command"):
+                break
             sequence = (sequence + 1) & 0xFFFFFFFF
     finally:
         try:
@@ -355,19 +364,18 @@ def run_real_udp_control_loop(
             pass
 
 
-def _make_udp_transport() -> RealUdpTransport:
-    return RealUdpTransport(
-        RealUdpConfig(
+def _make_tcp_transport() -> RealTcpTransport:
+    return RealTcpTransport(
+        RealTcpConfig(
             lower_host=LOWER_HOST,
             lower_port=LOWER_PORT,
-            local_host=LOCAL_HOST,
-            local_port=LOCAL_PORT,
-            timeout_s=UDP_TIMEOUT_S,
+            timeout_s=TCP_TIMEOUT_S,
+            connect_timeout_s=TCP_CONNECT_TIMEOUT_S,
         )
     )
 
 
-def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | None = None) -> None:
+def run_real_control(arm: str, *, bridge=None, transport: RealTcpTransport | None = None) -> None:
     global shutdown_event
     try:
         verify_pinocchio_runtime_available()
@@ -377,10 +385,10 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
 
     active_mask = ACTIVE_ARM_MASK[arm]
     print("=" * 60)
-    print("      AM-DPBSURDF0422 Real UDP Pinocchio MIT Control")
+    print("      AM-DPBSURDF0422 Real TCP Pinocchio MIT Control")
     print("=" * 60)
     print(f"[Real Config] arm={arm} active_mask=0x{active_mask:X}")
-    print(f"[Real Config] UDP lower={LOWER_HOST}:{LOWER_PORT} local={LOCAL_HOST}:{LOCAL_PORT}")
+    print(f"[Real Config] TCP lower={LOWER_HOST}:{LOWER_PORT}")
     print(f"[Real Config] control_hz={REAL_CONTROL_HZ:.1f} feedback_timeout={REAL_FEEDBACK_TIMEOUT_S:.3f}s")
     print(f"[Real Config] feedback-only diagnostics: {REAL_FEEDBACK_ONLY}")
 
@@ -400,14 +408,20 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
     if bridge is None:
         bridge = PinocchioRealControllerBridge(active_arm_mask=active_mask)
     if transport is None:
-        transport = _make_udp_transport()
+        try:
+            transport = _make_tcp_transport()
+        except OSError as exc:
+            if bridge is not None:
+                bridge.close()
+            print(f"[TCP Error] failed to connect to {LOWER_HOST}:{LOWER_PORT}: {exc}")
+            raise SystemExit(1) from None
 
     try:
         if Config.ENABLE_RERUN:
-            rerun_viz.init_rerun("AM-DPBSURDF0422 Real UDP Pinocchio")
+            rerun_viz.init_rerun("AM-DPBSURDF0422 Real TCP Pinocchio")
             rerun_viz.setup_realtime_styles()
         control_thread = threading.Thread(
-            target=run_real_udp_control_loop,
+            target=run_real_tcp_control_loop,
             kwargs={
                 "mode": arm,
                 "bridge": bridge,
@@ -415,7 +429,7 @@ def run_real_control(arm: str, *, bridge=None, transport: RealUdpTransport | Non
                 "shared_state": shared_state,
                 "feedback_only": REAL_FEEDBACK_ONLY,
             },
-            name="real-udp-control",
+            name="real-tcp-control",
             daemon=True,
         )
         control_thread.start()

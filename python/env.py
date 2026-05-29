@@ -390,7 +390,7 @@ class MujocoSimEnv:
     def get_state_snapshot(
         self,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """一次性取出 UDP / Rerun 所需状态，减少热路径上的重复函数往返。"""
+        """一次性取出控制链路 / Rerun 所需状态，减少热路径上的重复函数往返。"""
         pos_desired, quat_desired = self.get_all_target_poses()
         pos_desired_base = self.target_frame_to_base_pos(pos_desired)
         quat_desired_base = self.target_frame_to_base_quat(quat_desired)

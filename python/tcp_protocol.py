@@ -1,4 +1,4 @@
-"""Fixed-size UDP protocol for real MIT joint commands and feedback."""
+"""Fixed-size TCP protocol frames for real MIT joint commands and feedback."""
 
 from __future__ import annotations
 

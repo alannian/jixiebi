@@ -194,7 +194,7 @@ def test_real_runtime_constructs_pinocchio_bridge(monkeypatch):
     monkeypatch.setattr(runtime, "verify_pinocchio_runtime_available", lambda: None)
     monkeypatch.setattr(runtime, "PinocchioRealControllerBridge", FakeBridge)
     monkeypatch.setattr(runtime, "MujocoSimEnv", FakeEnv)
-    monkeypatch.setattr(runtime, "_make_udp_transport", lambda: FakeTransport())
+    monkeypatch.setattr(runtime, "_make_tcp_transport", lambda: FakeTransport())
     monkeypatch.setattr(runtime, "VIEWER_AVAILABLE", False)
     monkeypatch.setattr(runtime.Config, "ENABLE_RERUN", False)
     monkeypatch.setattr(runtime.threading, "Thread", fake_thread)

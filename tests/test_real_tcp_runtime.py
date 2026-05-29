@@ -12,7 +12,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 from config import Config
 import runtime
-from udp_protocol import FeedbackPacket
+from tcp_protocol import FeedbackPacket
 
 
 class FakeTransport:
@@ -41,6 +41,11 @@ class TimeoutTransport:
     def send_command(self, command):
         self.commands.append(command)
         return 1
+
+
+class FailingSendTransport(FakeTransport):
+    def send_command(self, command):
+        raise OSError("connection reset")
 
 
 class StopAfterOneBridge:
@@ -96,7 +101,7 @@ def _feedback(sequence=1, active_arm_mask=0b11, status_code=0):
     )
 
 
-def test_udp_runtime_sends_pinocchio_mit_fields_after_targets_ready(monkeypatch):
+def test_tcp_runtime_sends_pinocchio_mit_fields_after_targets_ready(monkeypatch):
     monkeypatch.setattr(runtime.Config, "ENABLE_RERUN", False)
     shared = runtime.RealSharedState()
     shared.set_targets(
@@ -106,7 +111,7 @@ def test_udp_runtime_sends_pinocchio_mit_fields_after_targets_ready(monkeypatch)
     transport = FakeTransport([_feedback()])
     runtime.shutdown_event = False
 
-    runtime.run_real_udp_control_loop(
+    runtime.run_real_tcp_control_loop(
         mode="both",
         bridge=StopAfterOneBridge(),
         transport=transport,
@@ -122,13 +127,13 @@ def test_udp_runtime_sends_pinocchio_mit_fields_after_targets_ready(monkeypatch)
     np.testing.assert_allclose(command.feedforward_torque_nm, np.arange(Config.NUM_JOINTS) + 0.4)
 
 
-def test_udp_runtime_sends_hold_command_until_mujoco_targets_are_ready(monkeypatch):
+def test_tcp_runtime_sends_hold_command_until_mujoco_targets_are_ready(monkeypatch):
     monkeypatch.setattr(runtime.Config, "ENABLE_RERUN", False)
     shared = runtime.RealSharedState()
     transport = FakeTransport([_feedback(active_arm_mask=runtime.ACTIVE_ARM_MASK["left"])])
     runtime.shutdown_event = False
 
-    runtime.run_real_udp_control_loop(
+    runtime.run_real_tcp_control_loop(
         mode="left",
         bridge=StopAfterOneBridge(),
         transport=transport,
@@ -140,6 +145,20 @@ def test_udp_runtime_sends_hold_command_until_mujoco_targets_are_ready(monkeypat
     np.testing.assert_allclose(command.kd, 0.0)
     np.testing.assert_allclose(command.feedforward_torque_nm, 0.0)
     np.testing.assert_allclose(command.position_rad[: Config.ARM_JOINTS], _feedback().position_rad[: Config.ARM_JOINTS])
+
+
+def test_tcp_runtime_stops_cleanly_when_command_send_fails(monkeypatch):
+    monkeypatch.setattr(runtime.Config, "ENABLE_RERUN", False)
+    shared = runtime.RealSharedState()
+    transport = FailingSendTransport([_feedback(active_arm_mask=runtime.ACTIVE_ARM_MASK["right"])])
+    runtime.shutdown_event = False
+
+    runtime.run_real_tcp_control_loop(
+        mode="right",
+        bridge=StopAfterOneBridge(),
+        transport=transport,
+        shared_state=shared,
+    )
 
 
 def test_run_real_control_does_not_open_viewer_before_first_feedback(monkeypatch):

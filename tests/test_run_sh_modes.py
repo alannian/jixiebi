@@ -23,7 +23,8 @@ def _make_env_with_fake_python() -> tuple[dict[str, str], tempfile.TemporaryDire
         "printf 'AM_D02_ENABLE_RERUN=%s\\n' \"$AM_D02_ENABLE_RERUN\"\n"
         "printf 'AM_D02_LOWER_HOST=%s\\n' \"$AM_D02_LOWER_HOST\"\n"
         "printf 'AM_D02_LOWER_PORT=%s\\n' \"$AM_D02_LOWER_PORT\"\n"
-        "printf 'AM_D02_LOCAL_PORT=%s\\n' \"$AM_D02_LOCAL_PORT\"\n"
+        "printf 'AM_D02_TCP_TIMEOUT_S=%s\\n' \"$AM_D02_TCP_TIMEOUT_S\"\n"
+        "printf 'AM_D02_TCP_CONNECT_TIMEOUT_S=%s\\n' \"$AM_D02_TCP_CONNECT_TIMEOUT_S\"\n"
         "printf 'AM_D02_REAL_CONTROL_HZ=%s\\n' \"$AM_D02_REAL_CONTROL_HZ\"\n"
         "printf 'PYTHON_ARGS\\n'\n"
         "for arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n",
@@ -90,7 +91,7 @@ def test_interactive_menu_can_select_real_both():
     completed = _run_script(input_text="3\n")
 
     assert completed.returncode == 0, completed.stderr
-    assert "Real UDP Pinocchio" in completed.stdout
+    assert "Real TCP Pinocchio" in completed.stdout
     assert _fake_python_args(completed) == ["python/main.py", "--arm", "both"]
 
 
@@ -104,7 +105,7 @@ def test_run_sh_rejects_removed_sim_and_mc_modes():
     assert "当前只支持" in mc.stdout
 
 
-def test_real_defaults_udp_environment_and_viewer_policy():
+def test_real_defaults_tcp_environment_and_viewer_policy():
     completed = _run_script("real", "left")
 
     assert completed.returncode == 0, completed.stderr
@@ -112,7 +113,8 @@ def test_real_defaults_udp_environment_and_viewer_policy():
     assert "AM_D02_ENABLE_RERUN=0" in completed.stdout
     assert "AM_D02_LOWER_HOST=192.168.1.10" in completed.stdout
     assert "AM_D02_LOWER_PORT=5005" in completed.stdout
-    assert "AM_D02_LOCAL_PORT=5006" in completed.stdout
+    assert "AM_D02_TCP_TIMEOUT_S=0.10" in completed.stdout
+    assert "AM_D02_TCP_CONNECT_TIMEOUT_S=1.00" in completed.stdout
     assert "AM_D02_REAL_CONTROL_HZ=500" in completed.stdout
 
 

@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 from config import Config
-from udp_protocol import (
+from tcp_protocol import (
     COMMAND_PACKET_SIZE,
     FEEDBACK_PACKET_SIZE,
     PROTOCOL_VERSION,
@@ -24,7 +24,7 @@ from udp_protocol import (
     unpack_command_packet,
     unpack_feedback_packet,
 )
-from udp_transport import RealUdpConfig, RealUdpTransport
+from tcp_transport import RealTcpConfig, RealTcpTransport
 
 
 def _command() -> MitCommandPacket:
@@ -96,26 +96,37 @@ def test_protocol_rejects_wrong_length_and_bad_crc():
         unpack_command_packet(bytes(encoded))
 
 
-def test_udp_transport_sends_command_and_receives_feedback_on_localhost():
-    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
+def test_tcp_transport_sends_command_and_receives_streamed_feedback_on_localhost():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    conn = None
+    transport = None
     try:
         server.bind(("127.0.0.1", 0))
-        client.bind(("127.0.0.1", 0))
-        transport = RealUdpTransport(
-            RealUdpConfig(
+        server.listen(1)
+        server.settimeout(1.0)
+        transport = RealTcpTransport(
+            RealTcpConfig(
                 lower_host="127.0.0.1",
                 lower_port=server.getsockname()[1],
-                local_port=client.getsockname()[1],
                 timeout_s=0.1,
+                connect_timeout_s=0.5,
             ),
-            socket_obj=client,
         )
+        conn, _addr = server.accept()
 
         sent = transport.send_command(_command())
-        data, addr = server.recvfrom(2048)
+        data = _recv_exact(conn, COMMAND_PACKET_SIZE)
         assert sent == COMMAND_PACKET_SIZE
-        assert addr[1] == client.getsockname()[1]
         assert unpack_command_packet(data).sequence == 42
 
         feedback = FeedbackPacket(
@@ -128,9 +139,15 @@ def test_udp_transport_sends_command_and_receives_feedback_on_localhost():
             velocity_rad_s=np.zeros(Config.NUM_JOINTS),
             torque_nm=np.zeros(Config.NUM_JOINTS),
         )
-        server.sendto(pack_feedback_packet(feedback), addr)
+        encoded_feedback = pack_feedback_packet(feedback)
+        split = FEEDBACK_PACKET_SIZE // 2
+        conn.sendall(encoded_feedback[:split])
+        conn.sendall(encoded_feedback[split:])
         decoded = transport.receive_feedback()
         assert decoded.sequence == 42
     finally:
+        if transport is not None:
+            transport.close()
+        if conn is not None:
+            conn.close()
         server.close()
-        client.close()
